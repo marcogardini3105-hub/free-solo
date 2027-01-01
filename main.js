@@ -257,10 +257,67 @@ window.addEventListener('keydown', event => keys.add(event.code));
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', () => keys.clear());
 
+
+/* First-person climbing layer: articulated hands, reach checks, stamina and altitude HUD. */
+const hud = document.createElement('div');
+hud.innerHTML = '<div id="fs-alt">0.0 m</div><div id="fs-stamina"><span>STAMINA</span><i></i></div><div id="fs-status">Tocca una presa vicina per afferrarla</div>';
+hud.style.cssText = 'position:fixed;inset:0;pointer-events:none;color:#fff;font:600 12px system-ui;text-shadow:0 2px 8px #000;z-index:4';
+document.body.appendChild(hud);
+const style = document.createElement('style');
+style.textContent = '#fs-alt{position:absolute;right:18px;top:max(14px,env(safe-area-inset-top));font-size:25px}#fs-stamina{position:absolute;left:16px;top:58px;width:125px;font-size:9px;letter-spacing:2px}#fs-stamina i{display:block;height:5px;margin-top:6px;border-radius:8px;background:linear-gradient(90deg,#d7bd80,#f2dfae);width:100%;box-shadow:0 0 6px #000}#fs-status{position:absolute;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);background:#071018b8;border:1px solid #ffffff44;border-radius:16px;padding:10px 14px;white-space:nowrap}';
+document.head.appendChild(style);
+const hands = [];
+function makeHand(side) {
+  const group = new THREE.Group();
+  const skin = new THREE.MeshStandardMaterial({color:0x986b53,roughness:.82});
+  const chalk = new THREE.MeshStandardMaterial({color:0xd9d8cd,roughness:1});
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(.19,16,12),skin);
+  palm.scale.set(.82,1.2,.55); group.add(palm);
+  const chalkPatch = new THREE.Mesh(new THREE.SphereGeometry(.14,12,8),chalk);
+  chalkPatch.position.set(0,.12,.02); chalkPatch.scale.set(1.05,.42,.8); group.add(chalkPatch);
+  const fingers=[];
+  for(let i=0;i<4;i++){
+    const finger=new THREE.Group(); const x=(i-1.5)*.085;
+    const a=new THREE.Mesh(new THREE.CapsuleGeometry(.035,.12,4,8),skin);
+    a.position.set(x,-.20,.005); finger.add(a);
+    const b=new THREE.Mesh(new THREE.CapsuleGeometry(.029,.095,4,8),skin);
+    b.position.set(x,-.34,.01); finger.add(b);
+    finger.position.x=0; group.add(finger); fingers.push(finger);
+  }
+  const thumb=new THREE.Mesh(new THREE.CapsuleGeometry(.045,.15,4,8),skin);
+  thumb.position.set(side*.17,-.16,.015); thumb.rotation.z=side*-.65;group.add(thumb);
+  group.position.set(side*.47,-.68,-1.05); group.rotation.x=-.12;
+  camera.add(group); hands.push({group,fingers,side});
+}
+camera.add(new THREE.Group()); makeHand(-1); makeHand(1);
+const handLight=new THREE.PointLight(0xffd5a5,.35,2);handLight.position.set(0,-.4,-.7);camera.add(handLight);
+let stamina=100, climbing=null, climbProgress=0, climbStartY=camera.position.y, altitude=0, handTremor=0;
+const status=hud.querySelector('#fs-status'),bar=hud.querySelector('#fs-stamina i'),alt=hud.querySelector('#fs-alt');
+function holdDifficulty(h){const r=h.geometry.parameters?.radius||.2;return r<.19?1.8:r<.25?1.25:.75;}
+function attemptClimb(h){
+  if(climbing||stamina<8)return;
+  const distance=camera.position.distanceTo(h.position);
+  if(distance>5.2){status.textContent='Presa troppo lontana';return;}
+  climbing=h;climbProgress=0;climbStartY=camera.position.y;
+  status.textContent='PRESA · '+(holdDifficulty(h)>1.5?'TACCA DIFFICILE':'PRESA');
+}
+const baseSelect=selectHold;
+selectHold=function(x,y){
+  pointer.x=x/innerWidth*2-1;pointer.y=-(y/innerHeight)*2+1;
+  raycaster.setFromCamera(pointer,camera);
+  const hit=raycaster.intersectObjects(holds,false)[0];
+  if(hit){if(selectedHold){selectedHold.material.emissive.setHex(0x000000);selectedHold.material.color.copy(selectedHold.userData.baseColor);}
+    selectedHold=hit.object;selectedHold.material.emissive.setHex(0x5a3210);selectedHold.material.color.lerp(new THREE.Color(0xffd18a),.5);attemptClimb(selectedHold);
+  }
+};
+
 const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
+  if(climbing){climbProgress=Math.min(1,climbProgress+dt*1.25);const ease=climbProgress*climbProgress*(3-2*climbProgress);const rise=Math.max(0,climbing.position.y-camera.position.y+1.15);camera.position.y=THREE.MathUtils.lerp(climbStartY,climbStartY+Math.min(rise,1.15),ease);stamina=Math.max(0,stamina-dt*holdDifficulty(climbing)*7);for(const h of hands){h.group.position.x= h.side*.47 + (h.side===(climbing.position.x<0?-1:1)?-.16*ease:0);h.group.position.y=-.68+.12*ease;}if(climbProgress>=1){climbing=null;status.textContent='Presa raggiunta · cerca la prossima';}}
+  else stamina=Math.min(100,stamina+dt*5);
+  handTremor=stamina<25?(25-stamina)/25:0;hands.forEach((h,i)=>{h.group.position.x=h.side*.47+Math.sin(performance.now()*.025+i)*handTremor*.025;h.group.position.y=-.68+Math.sin(performance.now()*.018+i*2)*handTremor*.02;h.fingers.forEach(f=>f.rotation.x=handTremor*.12);});bar.style.width=stamina+'%';bar.style.background=stamina<25?'#d06b4d':'linear-gradient(90deg,#d7bd80,#f2dfae)';alt.textContent=(camera.position.y-2.2>0?camera.position.y-2.2:0).toFixed(1)+' m';if(stamina<18)status.textContent='PRESA INSTABILE · riposa';
   const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
   const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
   const speed = 3.2 * dt;
