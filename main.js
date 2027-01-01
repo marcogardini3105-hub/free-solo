@@ -9,6 +9,7 @@ scene.fog = new THREE.FogExp2(0xc5d5df, 0.008);
 
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 260);
 camera.position.set(0, 2.2, 10.5);
+scene.add(camera);
 camera.rotation.order = 'YXZ';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
